@@ -12,7 +12,7 @@ import (
 // Sequence executes its child definitions in order.
 type Sequence []Definition
 
-var _ Definition = (*Sequence)(nil)
+var _ Definition = Sequence(nil)
 
 func (Sequence) Error() string { return "workflow:sequence" }
 
@@ -62,7 +62,7 @@ type If struct {
 	Else Definition
 }
 
-var _ Definition = (*If)(nil)
+var _ Definition = If{}
 
 func (If) Error() string { return "workflow:if" }
 
