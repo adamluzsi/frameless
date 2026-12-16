@@ -113,7 +113,7 @@ func main() {
 Rules:
 
 - Keep `main` thin. Put commands and a `NewMux(deps...)` constructor in an importable package, so tests run the exact routing table production uses.
-- Group related commands under a sub-mux: `taskmux := mux.Sub("task")`, then `taskmux.Handle("add", TaskAddCommand{...})`, so `llmate task add write the readme` runs `TaskAddCommand`. Give the sub-mux a `WithSummary`, and put the command's flags after the command path. A name is either a command or a group, never both. Like `http.ServeMux`, `Handle` and `Sub` panic on a misuse and name both registration sites: a duplicate command, a handler on a group's name, a group under a command's name, an empty pattern, or a nil handler. A verified example covering routing rules, the registration panics, free-text variadic args, help and the spec is in [references/subcommands.md](references/subcommands.md).
+- Group related commands under a sub-mux: `taskmux := mux.Sub("task")`, then `taskmux.Handle("add", TaskAddCommand{...})`, so `myapp task add write the readme` runs `TaskAddCommand`. Give the sub-mux a `WithSummary`, and put the command's flags after the command path. A name is either a command or a group, never both. Like `http.ServeMux`, `Handle` and `Sub` panic on a misuse and name both registration sites: a duplicate command, a handler on a group's name, a group under a command's name, an empty pattern, or a nil handler. A verified example covering routing rules, the registration panics, free-text variadic args, help and the spec is in [references/subcommands.md](references/subcommands.md).
 - Prefer value types with value receivers for handlers. The pipeline parses into a copy, so every run starts from the registered value. Pointer handlers (`&Cmd{}`) are fine too, since a CLI process runs its handler only once. Parsing writes into the registered instance, though, so in tests build a fresh pointer handler (and the mux holding it) for every run.
 - Inject dependencies as exported, **untagged** fields (ports/interfaces) when you register the command.
   - The parser walks exported nested and embedded structs, pointers and interface values, including dependency values.
@@ -379,7 +379,7 @@ The one host detail left is the program name in the `Usage:` line: it is the run
 - `pkg/cli/example/direct`, `pkg/cli/example/mux`: runnable examples
 - `pkg/cli/*_test.go`: behaviour specs
 - [references/worked-example.md](references/worked-example.md): a complete adapter with its spec
-- [references/subcommands.md](references/subcommands.md): command groups with `ServeMux.Sub` (`llmate task add ...`), with its spec
+- [references/subcommands.md](references/subcommands.md): command groups with `ServeMux.Sub` (`myapp task add ...`), with its spec
 
 ## Checklist
 

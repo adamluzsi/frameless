@@ -47,6 +47,33 @@ func ExampleRuntime() {
 	}
 }
 
+func TestGetProcessID(t *testing.T) {
+	s := testcase.NewSpec(t)
+	pid := wftest.LetProcessID(s)
+	ctx := let.Var(s, func(t *testcase.T) context.Context {
+		return wftest.WithProcessID(t.Context(), pid.Get(t))
+	})
+	act := func(t *testcase.T) (workflow.ProcessID, error) {
+		return workflow.GetProcessID(ctx.Get(t))
+	}
+
+	s.Test("a participant can read its process ID without a runtime", func(t *testcase.T) {
+		got, err := act(t)
+		assert.NoError(t, err)
+		assert.Equal(t, got, pid.Get(t))
+	})
+
+	s.When("the context carries no process ID", func(s *testcase.Spec) {
+		ctx.Let(s, func(t *testcase.T) context.Context { return t.Context() })
+
+		s.Then("the missing execution context is fatal", func(t *testcase.T) {
+			got, err := act(t)
+			assert.ErrorIs(t, err, workflow.ErrFatal)
+			assert.Empty(t, got)
+		})
+	})
+}
+
 func TestRuntime(t *testing.T) {
 	s := testcase.NewSpec(t)
 
@@ -149,17 +176,15 @@ func TestRuntime(t *testing.T) {
 
 		s.Context("during a participant execution", func(s *testcase.Spec) {
 			participantID := wftest.LetParticipantID(s)
-			participantN := let.VarOf(s, 0)
-
-			lastContext := let.VarOf[context.Context](s, nil)
+			receivedID := let.Var(s, func(t *testcase.T) workflow.ProcessID { return workflow.ProcessID{} })
 
 			participants.Let(s, func(t *testcase.T) workflow.Participants {
 				ps := participants.Super(t)
 				assert.NotNil(t, ps)
 				ps[participantID.Get(t)] = func(ctx context.Context) error {
-					participantN.Set(t, participantN.Get(t)+1)
-					lastContext.Set(t, ctx)
-					return nil
+					pid, err := workflow.GetProcessID(ctx)
+					receivedID.Set(t, pid)
+					return err
 				}
 				return ps
 			})
@@ -171,12 +196,12 @@ func TestRuntime(t *testing.T) {
 				return p
 			})
 
-			s.Then("participant has access to the current workflow execution process id", func(t *testcase.T) {
-				assert.NoError(t, act(t))
+			s.Then("Runtime.Execute supplies the current process ID to GetProcessID without caller setup", func(t *testcase.T) {
+				_, present := workflow.ProcessIDFromContext(ctx.Get(t))
+				assert.False(t, present)
 
-				got, ok := workflow.ProcessIDFromContext(lastContext.Get(t))
-				assert.True(t, ok)
-				assert.Equal(t, got, process.Get(t))
+				assert.NoError(t, act(t))
+				assert.Equal(t, receivedID.Get(t), process.Get(t))
 			})
 		})
 

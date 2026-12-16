@@ -428,8 +428,9 @@ through the `error` channel, but they are not failures.
   **never wrap them**.
 - They are not retried and do not roll back what was recorded before them.
 - `Suspend`/`Halt` leave no call record, so the signaling step is asked again
-  on the next attempt. Keep the work before a signal cheap and side-effect
-  free.
+  on the next attempt. Explicit `Vars.Set` writes commit, but mapped outputs
+  are not written. Keep pre-signal work cheap and repeatable; see
+  [Waiting for user input](./external-event.md).
 - `Replace` is recorded as a new binding (§8).
 
 Non-signal errors are classified by what the runtime should do:

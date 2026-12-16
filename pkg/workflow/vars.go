@@ -72,9 +72,9 @@ func (e EventDeleteVar) EventType() EventType    { return "workflow:var:delete" 
 
 // GetVars can be used to retrieve the ProcessVars of the current workflow execution.
 func GetVars(ctx context.Context) (Vars, error) {
-	pid, ok := ProcessIDFromContext(ctx)
-	if !ok {
-		return Vars{}, ErrFatal.F("missing Pid in workflow context")
+	pid, err := GetProcessID(ctx)
+	if err != nil {
+		return Vars{}, err
 	}
 	return getVarsFor(ctx, pid)
 }

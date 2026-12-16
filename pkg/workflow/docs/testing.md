@@ -39,6 +39,27 @@ imports the engine, so it never needs the engine to be tested. If you find
 yourself booting a `Runtime` to test business rules, move those rules into a
 participant and test them here instead.
 
+### Supplying a process ID without running a workflow
+
+For a participant that calls `workflow.GetProcessID(ctx)`, use
+`ctx := wftest.WithProcessID(t.Context(), wftest.MakeProcessID(t))` and call
+it directly. This sets only the ID. If it also calls `workflow.GetVars(ctx)`,
+supply an event repository:
+
+```go
+pid := wftest.MakeProcessID(t)
+rt := workflow.Runtime{Events: &memory.WorkflowEventRepository{}}
+ctx := rt.Context(wftest.WithProcessID(t.Context(), pid))
+vars, err := workflow.GetVars(ctx)
+assert.NoError(t, err)
+assert.Equal(t, vars.ProcessID, pid)
+```
+
+A direct call does not run the executor's transaction or replay logic. To test
+[waiting for a reply](./external-event.md), run the participant through
+`workflow.Execute` as in §2. Check what persisted after `Halt{}` and what
+changed when the same process was scheduled again.
+
 ---
 
 ## 2. Compositions: `wftest.LetC`
@@ -51,7 +72,7 @@ func TestOrderWorkflow(t *testing.T) {
 
 	c := wftest.LetC(s)
 
-	charge, chargeID := wftest.LetParticipant(s, c,
+	charge, chargeID := wftest.LetParticipant(s,
 		func(t *testcase.T) func(context.Context, string) error {
 			return func(ctx context.Context, orderID string) error { return nil }
 		})

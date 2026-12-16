@@ -195,25 +195,21 @@ schedule"* while `Halt` says *"do not ask again, full stop"*. The runtime
 acknowledges the queue entry and walks away; the Process is left **inert** in
 the event log — not completed, not retried, not requeued.
 
-Resuming a Halted Process is the *caller's* job: call `rt.Schedule(ctx, pid)`
-again with the same `ProcessID`, and the runtime will re-execute the
-definition from the beginning. A re-Scheduled Halted Process is indistinguishable
-from a freshly bound one: the queue subscriber picks up the new entry, the
-definition runs from the top, and the Halt-raising step is asked again. That
-is the only way out of a Halt.
+Resuming a Halted Process is the *caller's* job. Call `rt.Schedule(ctx, pid)`
+with the same `ProcessID` (or `rt.Execute(ctx, pid)` to run synchronously).
+Replay reuses completed calls and asks the Halt-raising participant again.
 
-The scheduler recognises `Halt{}` by value (`errors.Is(err, Halt{})`), so a
-wrapped `Halt` is no longer a Halt — it falls through to the failure path on
-purpose, and pinning that here keeps any future "be liberal in what you accept"
-change visible. The signal is the contract; the scheduler decides what to do
-with it.
+Return `Halt{}` **unwrapped**. The executor recognises a `RuntimeSignal` by
+plain type assertion. It commits the participant's explicit `Vars.Set` writes
+but does not record the call, map its outputs or append an `EventError`.
+This is the workflow executor's commit policy, not a rule of `comproto`.
+See [Waiting for user input](./external-event.md) for a complete example.
 
 > **Caution:** the *inert* state is invisible to the query helpers. `IsCompleted`
 > and `IsTerminated` both stay `false` for a Halted Process — a Halted Process
 > is neither finished nor called off, it is paused mid-flight on purpose. If
 > you want to query "should we resume?", you have to track that out-of-band
-> (for example by writing a `SetVar` from the Halt-raising participant before
-> it returns).
+> (for example by storing the pending request in your application).
 
 ### Terminate — call off the process
 

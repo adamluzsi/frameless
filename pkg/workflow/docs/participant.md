@@ -416,8 +416,10 @@ steer the runtime rather than report a result:
 **`Suspend` and `Halt` are not recorded as successful calls.** The step stays
 uncached, so the next pass calls your function again and asks the question afresh. That is exactly what you want
 for waiting — a cached `Suspend` would replay forever — but it does mean the
-work before the signal runs again too. Keep the pre-signal part cheap and
-side-effect free.
+work before the signal runs again too. Prefer a cheap read. If you open a
+request here, make it idempotent. Explicit `Vars.Set` writes commit on a bare
+signal, but returned values are not mapped to `Output` until the call succeeds.
+See [Waiting for user input and other external events](./external-event.md).
 
 | You return      | Recorded? | Called again next pass? |
 | --------------- | --------- | ----------------------- |
@@ -465,8 +467,6 @@ Your function receives the execution context, so it can reach the process:
 
 ```go
 "audit": func(ctx context.Context) error {
-	pid, _ := workflow.ProcessIDFromContext(ctx)
-
 	vars, err := workflow.GetVars(ctx)
 	if err != nil {
 		return err
@@ -474,6 +474,11 @@ Your function receives the execution context, so it can reach the process:
 	return vars.Set(ctx, "audited_at", time.Now().Format(time.RFC3339))
 },
 ```
+
+If you only need the ID, use `pid, err := workflow.GetProcessID(ctx)`. Missing
+process context is fatal. For an optional lookup, use
+`pid, ok := workflow.ProcessIDFromContext(ctx)`. If you already have `vars`,
+the same ID is `vars.ProcessID`.
 
 Prefer `Input`/`Output` mapping when you can — it keeps the data flow visible in
 the definition, which is the part your end users read. Reach for

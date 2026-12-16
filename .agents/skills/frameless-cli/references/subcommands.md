@@ -1,25 +1,25 @@
 # Sub-commands: command groups with `ServeMux.Sub`
 
-This is a complete, verified example of a command group: `llmate task add write the readme` puts a task up for the next daemon, and `llmate task list` shows what is waiting. It has the adapter, `main`, and a `go.llib.dev/testcase` spec that runs the real routing table in-process.
+This is a complete, verified example of a command group: `myapp task add write the readme` puts a task up for the next daemon, and `myapp task list` shows what is waiting. It has the adapter, `main`, and a `go.llib.dev/testcase` spec that runs the real routing table in-process.
 
 The pattern in one place:
 
 ```go
 var mux cli.ServeMux
 taskmux := mux.Sub("task")
-// so `llmate task add write the readme` puts a task up for the next daemon.
+// so `myapp task add write the readme` puts a task up for the next daemon.
 taskmux.Handle("add", TaskAddCommand{Tasks: tasks})
 ```
 
 Each mux level takes one word from `r.Args` and routes on it. The root mux takes `task` and hands the rest to `taskmux`. `taskmux` takes `add` and runs the full pipeline (parse, defaults, validation, help, middlewares) for `TaskAddCommand`, with `write the readme` left as its input.
 
-Replace `example.com/llmate` with your module path.
+Replace `example.com/myapp` with your module path.
 
-## `llmatecli/task.go`
+## `myappcli/task.go`
 
 ```go
-// Package llmatecli is the CLI adapter of llmate, an app that hands work to LLM daemons.
-package llmatecli
+// Package myappcli is the CLI adapter of myapp, an app that hands work to LLM daemons.
+package myappcli
 
 import (
 	"context"
@@ -50,7 +50,7 @@ func NewMux(tasks TaskQueue) *cli.ServeMux {
 
 	taskmux := mux.Sub("task")
 	taskmux.WithSummary("manage the task queue")
-	// so `llmate task add write the readme` puts a task up for the next daemon.
+	// so `myapp task add write the readme` puts a task up for the next daemon.
 	taskmux.Handle("add", TaskAddCommand{Tasks: tasks})
 	taskmux.Handle("list", TaskListCommand{Tasks: tasks})
 
@@ -96,7 +96,7 @@ func (cmd TaskListCommand) ServeCLI(w cli.ResponseWriter, r *cli.Request) {
 }
 ```
 
-## `cmd/llmate/main.go`
+## `cmd/myapp/main.go`
 
 ```go
 package main
@@ -106,13 +106,13 @@ import (
 
 	"go.llib.dev/frameless/pkg/cli"
 
-	"example.com/llmate/llmatecli"
-	"example.com/llmate/taskqueue"
+	"example.com/myapp/myappcli"
+	"example.com/myapp/taskqueue"
 )
 
 func main() {
 	// taskqueue.New is whichever TaskQueue adapter the daemons read from.
-	cli.Main(context.Background(), llmatecli.NewMux(taskqueue.New()))
+	cli.Main(context.Background(), myappcli.NewMux(taskqueue.New()))
 }
 ```
 
@@ -129,7 +129,7 @@ func main() {
   	taskmux.Handle("list", TaskListCommand{Tasks: tasks})
   }
 
-  // llmatecli/mux.go
+  // myappcli/mux.go
   taskcli.Register(mux.Sub("task"), tasks)
   ```
 
@@ -149,17 +149,17 @@ func main() {
 - Mounting a separately built `*cli.ServeMux` with `mux.Handle("task", taskmux)` works too, the way a handler is mounted on an `http.ServeMux`. To the parent, though, `task` is then a command, so a later `mux.Sub("task")` or `mux.Handle("task add", h)` panics. Prefer `Sub`, and pass the group to a `Register` function as above.
 - Give every sub-mux a `WithSummary`. The parent's command list shows it as ` - task: manage the task queue`; without one, the line is just ` - task`.
 - Argument order is: command path, then the command's flags, then its positionals.
-  - `llmate task add -p high write the readme` is right.
-  - `llmate -p high task add ...` fails with code 2 and `command is unknown: -p`, because a mux reads its first argument as a command name.
+  - `myapp task add -p high write the readme` is right.
+  - `myapp -p high task add ...` fails with code 2 and `command is unknown: -p`, because a mux reads its first argument as a command name.
   - A mux has no flags of its own. To share flags across a group, embed a struct in each command (see "Declaring inputs" in `SKILL.md`). To share setup, like opening a client, use a `cli.Middleware` config field.
 - Help, on stdout with code 0:
-  - `llmate -h` lists `task` with its summary;
-  - `llmate task -h` lists the sub-commands with their summaries;
-  - `llmate task add -h` shows the command's options and arguments, and nothing runs.
-- A group without a sub-command (`llmate task`), or with an unknown one (`llmate task nope`), is a bad request: code 2, with the group's own sub-commands on stderr. For an unknown name, a blank line follows the sub-commands, and stderr ends with `command is unknown: nope`.
+  - `myapp -h` lists `task` with its summary;
+  - `myapp task -h` lists the sub-commands with their summaries;
+  - `myapp task add -h` shows the command's options and arguments, and nothing runs.
+- A group without a sub-command (`myapp task`), or with an unknown one (`myapp task nope`), is a bad request: code 2, with the group's own sub-commands on stderr. For an unknown name, a blank line follows the sub-commands, and stderr ends with `command is unknown: nope`.
 
 ```text
-Usage: llmate task
+Usage: myapp task
 
 manage the task queue
 
@@ -173,16 +173,16 @@ Commands:
 `TaskAddCommand.Words` takes every word after the flags, so the user doesn't have to quote the task.
 
 - Each word is kept as it is. Variadic args are not split on `,` the way list flags and env values are, so `fix the -v flag, then docs` stays intact.
-- A variadic arg is required by default: `llmate task add` with no words is code 2 (`missing arguments for ...Words`), and nothing is queued. Add `default:"..."` or `optional:"true"` to allow it.
-- After the first word, nothing is parsed as a flag. `llmate task add write the readme -p high` queues `write the readme -p high` at `normal` priority, without an error. Put flags first.
-- If the text starts with a dash, put `--` before it: `llmate task add -- -v is broken`.
+- A variadic arg is required by default: `myapp task add` with no words is code 2 (`missing arguments for ...Words`), and nothing is queued. Add `default:"..."` or `optional:"true"` to allow it.
+- After the first word, nothing is parsed as a flag. `myapp task add write the readme -p high` queues `write the readme -p high` at `normal` priority, without an error. Put flags first.
+- If the text starts with a dash, put `--` before it: `myapp task add -- -v is broken`.
 
-## `llmatecli/task_test.go`
+## `myappcli/task_test.go`
 
 Test sub-commands through the root `NewMux`, with the full command path in the args, so routing is covered as well.
 
 ```go
-package llmatecli_test
+package myappcli_test
 
 import (
 	"context"
@@ -195,18 +195,18 @@ import (
 	"go.llib.dev/testcase/assert"
 	"go.llib.dev/testcase/let"
 
-	"example.com/llmate/llmatecli"
+	"example.com/myapp/myappcli"
 )
 
 // FakeTaskQueue is a hand-written, in-memory fake of the TaskQueue port.
 type FakeTaskQueue struct {
 	Err error
 
-	Tasks  []llmatecli.Task
+	Tasks  []myappcli.Task
 	CtxErr error
 }
 
-func (q *FakeTaskQueue) Enqueue(ctx context.Context, t llmatecli.Task) error {
+func (q *FakeTaskQueue) Enqueue(ctx context.Context, t myappcli.Task) error {
 	q.CtxErr = ctx.Err()
 	if q.Err != nil {
 		return q.Err
@@ -215,7 +215,7 @@ func (q *FakeTaskQueue) Enqueue(ctx context.Context, t llmatecli.Task) error {
 	return nil
 }
 
-func (q *FakeTaskQueue) Pending(ctx context.Context) ([]llmatecli.Task, error) {
+func (q *FakeTaskQueue) Pending(ctx context.Context) ([]myappcli.Task, error) {
 	q.CtxErr = ctx.Err()
 	if q.Err != nil {
 		return nil, q.Err
@@ -231,7 +231,7 @@ func TestNewMux(t *testing.T) {
 			return &FakeTaskQueue{}
 		})
 		subject = let.Var(s, func(t *testcase.T) *cli.ServeMux {
-			return llmatecli.NewMux(queue.Get(t))
+			return myappcli.NewMux(queue.Get(t))
 		})
 		ctx = let.Context(s)
 	)
@@ -261,7 +261,7 @@ func TestNewMux(t *testing.T) {
 			assert.Equal(t, rr.Code, cli.ExitCodeOK)
 			assert.Equal(t, rr.Out.String(), "queued: write the readme\n")
 			assert.Empty(t, rr.Err.String())
-			assert.Equal(t, queue.Get(t).Tasks, []llmatecli.Task{
+			assert.Equal(t, queue.Get(t).Tasks, []myappcli.Task{
 				{Description: "write the readme", Priority: "normal"},
 			})
 		})
@@ -273,7 +273,7 @@ func TestNewMux(t *testing.T) {
 
 			s.Then("the task is queued with that priority", func(t *testcase.T) {
 				act(t)
-				assert.Equal(t, queue.Get(t).Tasks, []llmatecli.Task{
+				assert.Equal(t, queue.Get(t).Tasks, []myappcli.Task{
 					{Description: "write the readme", Priority: "high"},
 				})
 			})
@@ -286,7 +286,7 @@ func TestNewMux(t *testing.T) {
 
 			s.Then("it is part of the task, not a flag", func(t *testcase.T) {
 				act(t)
-				assert.Equal(t, queue.Get(t).Tasks, []llmatecli.Task{
+				assert.Equal(t, queue.Get(t).Tasks, []myappcli.Task{
 					{Description: "write the readme -p high", Priority: "normal"},
 				})
 			})
@@ -299,7 +299,7 @@ func TestNewMux(t *testing.T) {
 
 			s.Then("-- ends the flags, so the dash word is kept", func(t *testcase.T) {
 				act(t)
-				assert.Equal(t, queue.Get(t).Tasks, []llmatecli.Task{
+				assert.Equal(t, queue.Get(t).Tasks, []myappcli.Task{
 					{Description: "-v is broken", Priority: "normal"},
 				})
 			})
@@ -370,7 +370,7 @@ func TestNewMux(t *testing.T) {
 
 	s.Describe("task list", func(s *testcase.Spec) {
 		queue.Let(s, func(t *testcase.T) *FakeTaskQueue {
-			return &FakeTaskQueue{Tasks: []llmatecli.Task{
+			return &FakeTaskQueue{Tasks: []myappcli.Task{
 				{Description: "write the readme", Priority: "high"},
 				{Description: "fix the flaky test", Priority: "low"},
 			}}

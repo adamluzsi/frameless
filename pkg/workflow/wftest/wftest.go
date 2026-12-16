@@ -421,8 +421,15 @@ func MakeProcessID(tb testing.TB) workflow.ProcessID {
 	return v7UUID(tb)
 }
 
+// WithProcessID supplies the process ID for a participant called directly in a test.
+// For workflow.GetVars, also supply the event repository through Runtime.Context.
+func WithProcessID(ctx context.Context, processID workflow.ProcessID) context.Context {
+	return internal.ContextProcessID.ContextWith(ctx, processID)
+}
+
+// ContextWithProcessID is like WithProcessID but also asserts that ctx is not nil.
 func ContextWithProcessID(tb testing.TB, ctx context.Context, processID workflow.ProcessID) context.Context {
 	tb.Helper()
 	assert.NotNil(tb, ctx)
-	return internal.ContextProcessID.ContextWith(ctx, processID)
+	return WithProcessID(ctx, processID)
 }

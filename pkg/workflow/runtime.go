@@ -400,6 +400,18 @@ func RuntimeFromContext(ctx context.Context) (Runtime, bool) {
 	return ctxHRuntime.Lookup(ctx)
 }
 
+// GetProcessID returns the ID of the process being executed.
+// It returns an ErrFatal error outside a process execution. Use ProcessIDFromContext
+// instead when the process ID is optional.
+func GetProcessID(ctx context.Context) (ProcessID, error) {
+	pid, ok := ProcessIDFromContext(ctx)
+	if !ok {
+		return ProcessID{}, ErrFatal.F("missing Pid in workflow context")
+	}
+	return pid, nil
+}
+
+// ProcessIDFromContext reports the process ID carried by ctx, if any.
 func ProcessIDFromContext(ctx context.Context) (ProcessID, bool) {
 	return internal.ContextProcessID.Lookup(ctx)
 }

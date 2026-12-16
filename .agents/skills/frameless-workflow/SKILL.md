@@ -1,6 +1,6 @@
 ---
 name: frameless-workflow
-description: Design, implement, integrate, migrate, and test replay-safe Go workflows with go.llib.dev/frameless/pkg/workflow, or change the package itself. Use when working with workflow definitions (built-in and custom), participants, conditions, runtime wiring, event stores, scheduling, signals, codecs, or wftest/wfcontract, and when adding built-ins, runtime features, or fixes inside pkg/workflow. Applies to any Go project that imports the package.
+description: Design, implement, integrate, migrate, and test replay-safe Go workflows with go.llib.dev/frameless/pkg/workflow, or change the package itself. Use when working with workflow definitions (built-in and custom), dynamic plans returned by participants, user input, approvals and external callbacks, conditions, runtime wiring, event stores, scheduling, signals, codecs, or wftest/wfcontract, and when adding built-ins, runtime features, or fixes inside pkg/workflow. Applies to any Go project that imports the package.
 compatibility: Go 1.25+; imports go.llib.dev/frameless/pkg/workflow.
 license: MIT (matches go.llib.dev/frameless)
 metadata:
@@ -29,7 +29,7 @@ Everything recorded is immutable, the bound definition included. Aim for appendi
 
 - `Bind` never overwrites, and the `EventRepository` port has no `Updater` or `Saver`. Do not add update or delete paths, and do not edit stored events or definitions.
 - To move a process to another definition, append a new `EventUseDefinition` with `Replace` or a migration tool. The root path segment is that binding's `EventID`, so the new definition's steps and recorded answers never collide with the old ones.
-- To decide the shape of the work at run time, use a routing participant that returns a `workflow.Definition`. The call is recorded with that definition attached, and the definition runs in place of the step, extending the tree. On replay the producer is not called again: the recorded definition is walked under the original path, so it is as durable as the bound definition, and its finished steps are reused while unfinished ones resume.
+- To [build a workflow while it runs](references/dynamic-workflows.md), let a participant read live state and return a `workflow.Definition` directly as its `error`. The runtime records the plan on `EventParticipant.Definition` and runs it before the next sibling. Replay walks the committed plan under the original path without calling the planner again. A later participant can make a fresh decision and return more work of its own.
 
 ### Think in coordinates and folds
 
@@ -322,7 +322,7 @@ Participant outcomes differ in whether the runtime records the call; cache reuse
 
 A cached producer does not imply an exactly-once follow-up dispatch. Returned definitions are walked on initial execution and cache hits, inside the producer's event transaction. Suspension and participant availability errors preserve earlier work if that transaction commits. An ordinary nested failure can roll back newly recorded producer and earlier nested success events; these are not independent top-level commit boundaries. Use separate top-level steps when independent event commits are needed.
 
-External effects may repeat even after a participant returns successfully: its effect can precede a failed event write/commit, crash, or enclosing rollback. Require stable business idempotency keys and retryable operations, or a shared transaction/transactional outbox where applicable. Splitting steps or returning a definition does not eliminate this window. Keep pre-signal work cheap and side-effect free.
+External effects may repeat even after a participant returns successfully: its effect can precede a failed event write/commit, crash, or enclosing rollback. Require stable business idempotency keys and retryable operations, or a shared transaction/transactional outbox where applicable. Splitting steps or returning a definition does not eliminate this window. Prefer a cheap read before a signal; any writes must tolerate repetition.
 
 Use `workflow.ErrFatal` for a permanent authoring, validation, or domain error that must not consume retry attempts. `Execute` returns it without local retry; the scheduler warns and ACKs/drops that queue entry without killing the worker. The process remains incomplete and nonterminated and may be manually `Schedule`d again after the cause is addressed. Return ordinary errors for retryable operational failures.
 
@@ -338,7 +338,7 @@ if err := rt.Bind(ctx, pid, definition); err != nil { /* handle */ }
 err = rt.Execute(ctx, pid) // synchronous
 ```
 
-For durable/background execution, start `rt.Run(ctx)` at application startup and use `rt.Schedule(ctx, pid)` after binding. `Runtime.Spawn(ctx, pid, definition)` performs the bind-and-schedule lifecycle for a new root process.
+For background execution, start `rt.Run(ctx)` at application startup and use `rt.Schedule(ctx, pid)` after binding. `Runtime.Spawn(ctx, pid, definition)` performs the bind-and-schedule lifecycle for a new root process. See [Schedule a greeting](references/scheduled-workflow.md) for worker shutdown, a self-suspending participant and bounded polling with `workflow.IsFinished` (completed or terminated).
 
 ### Signal catalogue
 
@@ -353,6 +353,38 @@ A `RuntimeSignal` is an `error` value that is not a failure. The runtime type-as
 | `Terminate{}` | Cancel a process externally | Prefer `rt.Terminate(ctx, pid)` so locking and in-flight cancellation notification occur. |
 
 `Replace` records a new definition event and re-executes the process from the replacement's beginning. Once durably committed, that event directs later execution to the replacement rather than the original participant. It is useful for migrations and human-in-the-loop flows, but does not make preceding external effects "fire once": those still need to tolerate retries if persistence fails.
+
+### Asynchronous completion with promises
+
+For user input and other callbacks, register an ordinary typed participant with `workflow.Execute`, **not** `promises.Make` itself. Share one `workflow.Promises` across signatures. See `pkg/workflow/docs/external-event.md`.
+
+```go
+promises := workflow.Promises{Runtime: &rt, Repository: repo}
+ask := func(ctx context.Context, question string) (string, error) {
+    promise, err := promises.Make(ctx, func(ctx context.Context, id workflow.PromiseID) error {
+        return send(ctx, id, question)
+    })
+    if err != nil {
+        return "", err
+    }
+    return promise.Result1[string]()
+}
+```
+
+- `repo` is an application-owned `workflow.PromiseRepository`, **not** `rt.Events`. `Make(ctx, start)` creates or revisits one `workflow.Promise` per process and path. Capture inputs in `start`; `Make` does not store or compare them. If a worker needs the payload later, enqueue it durably in application storage keyed by `workflow.PromiseID`. `Make(ctx, nil)` skips dispatch.
+- Dispatch without waiting. Commit the promise independently before sending directly. A nested `ExecuteWith` records dispatch, but failed commits can repeat it: deduplicate on `workflow.PromiseID`.
+- `promise, err := promises.Make(ctx, start)` returns setup, storage and dispatch errors separately. Check `err` before using the snapshot. Pending and rejected promises are successful reads, not `Make` errors.
+- When reading `promise.Result` directly, check `promise.Err()` first. It returns bare `Halt{}` for `workflow.PromisePending`, nil for `workflow.PromiseResolved` (zero or more values), or `workflow.ErrPromiseRejected` matching `ErrFatal` for `workflow.PromiseRejected`. Return the signal or error unwrapped. `promise.Error` is only the stored rejection message and can be empty; never infer state from it.
+- Match `Resolve(ctx, id, outputs...)` to `Result0()` through `Result5[A,B,C,D,E]()` or `Scan(&a, ...)` and the participant's positional `Execute.Output`. These methods check `Err()` before unpacking. `Resolve(ctx, id)` completes with zero outputs. Use `Resolve` for business decisions; `Reject(ctx, id, err)` persists only the message. Return transient dispatch errors from the start function.
+- Authenticate callbacks and call `Resolve` or `Reject` with a fresh context. Treat `crud.ErrNotFound` and `workflow.ErrPromiseAlreadySettled` (conflicting outcome) as permanent errors. Never retain the participant context in a goroutine.
+- With `Promises.Runtime` set, settle outside an application transaction. The helper saves the first outcome under the process lock, then schedules the stored owner. Retry `workflow.ErrAlreadyRunningProcess` and operational errors until acknowledged; identical settlements reschedule.
+- Omit `Runtime` for persistence only. The application must serialize competing callbacks per promise and arrange `rt.Execute` or `rt.Schedule` after commit. The helper neither takes a process lock nor schedules work in this mode.
+
+If the application already has its own request model, write the participant directly:
+
+1. In the participant, read `pid, err := workflow.GetProcessID(ctx)` (or `vars.ProcessID` if already using `workflow.GetVars(ctx)`). For an optional lookup use `workflow.ProcessIDFromContext`. Idempotently open or load the application's durable request with its process ID. Use a stable string key **per interaction**, not just the process ID: a business ID, or the process ID plus unambiguously encoded `workflow.CurrentPath(ctx)` segment names. Keep channel selection in application code.
+2. Return the answer normally if available. Otherwise return bare `workflow.Halt{}` without blocking a worker or polling. The executor commits explicit `vars.Set` writes on a signal but does **not** record a successful call, map `Output` or audit a failure. A new UUID written in that same attempt is not safe for independent external dispatch before commit. If needed, issue it in an earlier independently committed step. A separate `comproto.FinishOnePhaseCommit` treats any non-nil error as rollback: finish application work successfully before returning the signal.
+3. Persist the first terminal answer or failure before calling `rt.Schedule(ctx, storedPID)` from the callback. Repeat scheduling on duplicate delivery until acknowledged, or persist a wake-up intent alongside the answer. The participant must reread the same request, halt again if pending, and return the terminal result as data with `nil` error for replay. Never store the participant context or rely on a live goroutine.
 
 ## Wire production runtime ports
 
@@ -376,6 +408,7 @@ Implement custom event, queue, notification, lock, or codec adapters against the
 | Concern | Contract |
 | --- | --- |
 | Event store | `wfcontract.EventRepository` |
+| Application promise store for `Promises` | `wfcontract.PromiseRepository` |
 | Scheduler queue | `wfcontract.Queue` |
 | Change-notification channel | `wfcontract.NotificationBroadcast` |
 | Per-process locker | `wfcontract.ProcessLocks` |
@@ -432,7 +465,7 @@ The current code has a few spots that don't follow the model. Treat them as open
 
 Use the project's `go.llib.dev/testcase` style for package tests.
 
-1. **Participant domain logic:** test it as an ordinary Go function without booting a runtime.
+1. **Participant domain logic:** test it as an ordinary Go function without booting a runtime. For ID-dependent participants, use `ctx := wftest.WithProcessID(t.Context(), wftest.MakeProcessID(t))`. For `GetVars`, also wrap that context with `rt.Context(ctx)` on a runtime with `Events` configured. Test signal commits and resumption through `Execute`, not a direct function call.
 2. **Definition composition:** use `wftest.LetC(s)`. It provides in-memory ports, starts a background runtime, binds `c.Definition` to `c.ProcessID`, disables retries, and uses a very short suspension wait.
 3. **Adapters and custom infrastructure:** run the relevant executable contract from the table above.
 
@@ -446,6 +479,8 @@ Read the smallest relevant source first; do not load every document by default.
 
 | Need | Read |
 | --- | --- |
+| Runnable Go: build a plan from live state, inspect its event and resume nested work | [Dynamic workflows](references/dynamic-workflows.md) |
+| Runnable Go: wire in-memory ports, schedule, suspend and wait for an outcome | [Scheduled workflow](references/scheduled-workflow.md) |
 | Concepts, runtime dependencies, replay/migrations | `pkg/workflow/README.md` |
 | End-to-end setup, `Bind`/`Execute`/`Schedule`/`Run` | `pkg/workflow/docs/getting-started.md` |
 | Vocabulary, roles, ports, event/path model | `pkg/workflow/docs/glossary.md` |
@@ -454,6 +489,7 @@ Read the smallest relevant source first; do not load every document by default.
 | Function signature, caching, follow-up stages, fatal errors, cleanups (`txkit.OnRollback`, `Defer`) | `pkg/workflow/docs/participant.md` |
 | Recorded versus live conditions, `Sleep`, and templates | `pkg/workflow/docs/condition.md` |
 | Lifecycle signals and their persistence/retry behavior | `pkg/workflow/docs/signal.md` |
+| User input, external callbacks, request identity and rescheduling after `Halt` | `pkg/workflow/docs/external-event.md` |
 | Variable scope, visibility, and child mappings | `pkg/workflow/docs/vars.md` |
 | Polymorphic codec registration and compatibility | `pkg/workflow/docs/codec.md` |
 | `wftest` helpers and `wfcontract` suites | `pkg/workflow/docs/testing.md` |

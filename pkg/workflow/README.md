@@ -13,6 +13,7 @@ A lightweight, code-first workflow engine for Go.
 - [Workflow Builder Actor][END_USER]
 - [local development testing support][TESTING]
 - [Mental Model (for contributors: design idioms and invariants)][MENTAL_MODEL]
+- [Asynchronous completion with promises: user input and other external events][EXTERNAL_EVENT]
 
 --- 
 
@@ -185,3 +186,4 @@ processes where that would be unsafe; see [Conditions][CONDITION].
 [TESTING]: ./docs/testing.md
 [SIGNAL]: ./docs/signal.md
 [MENTAL_MODEL]: ./docs/mental-model.md
+[EXTERNAL_EVENT]: ./docs/external-event.md

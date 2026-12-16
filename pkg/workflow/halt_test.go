@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"go.llib.dev/frameless/adapter/memory"
 	"go.llib.dev/frameless/pkg/workflow"
 	"go.llib.dev/frameless/pkg/workflow/wftest"
 
@@ -109,6 +110,74 @@ func TestHalt(t *testing.T) {
 					assert.MessageF("errors.Is must not see through the wrapper — "+
 						"the contract is unwrapped signals only"))
 			})
+		})
+	})
+
+	s.Context("waiting for an external reply", func(s *testcase.Spec) {
+		type question struct {
+			ID        string
+			ProcessID workflow.ProcessID
+			Answer    string
+		}
+		questions := let.Var(s, func(t *testcase.T) *memory.Repository[question, string] {
+			return memory.NewRepository[question, string](memory.NewMemory())
+		})
+		requestID := let.Var(s, func(t *testcase.T) string { return t.Random.UUID() })
+		_, ask := wftest.LetParticipant(s, func(t *testcase.T) func(context.Context) (string, error) {
+			repo, id := questions.Get(t), requestID.Get(t)
+			return func(ctx context.Context) (string, error) {
+				vars, err := workflow.GetVars(ctx)
+				if err != nil {
+					return "", err
+				}
+				q, found, err := repo.FindByID(ctx, id)
+				if err != nil {
+					return "", err
+				}
+				if !found {
+					q = question{ID: id, ProcessID: vars.ProcessID}
+					if err := repo.Create(ctx, &q); err != nil {
+						return "", err
+					}
+				}
+				if q.Answer != "" {
+					return q.Answer, nil
+				}
+				if err := vars.Set(ctx, "request_id", q.ID); err != nil {
+					return "", err
+				}
+				return "", workflow.Halt{}
+			}
+		})
+		c.Definition.Let(s, func(t *testcase.T) workflow.Definition {
+			return workflow.Execute{Participant: ask.Get(t), Output: []workflow.VarName{"answer"}}
+		})
+
+		s.Then("Halt commits explicit writes, but only the answered call produces an output", func(t *testcase.T) {
+			rt, pid := c.Runtime.Get(t), c.ProcessID.Get(t)
+			for range 2 {
+				assert.ErrorIs(t, c.ActExecute(t), workflow.Halt{})
+				assert.Equal[any](t, getVar(t, rt, pid, "request_id"), requestID.Get(t))
+				_, answered, err := getVars(t, rt, pid).Lookup(t.Context(), "answer")
+				assert.NoError(t, err)
+				assert.False(t, answered)
+				assert.Empty(t, participantEventsOf(t, c))
+				assert.NoneOf(t, c.ProcessEvents(t, pid), func(t testing.TB, e workflow.Event) {
+					_, failed := e.(workflow.EventError)
+					assert.True(t, failed)
+				})
+			}
+
+			q, found, err := questions.Get(t).FindByID(t.Context(), requestID.Get(t))
+			assert.NoError(t, err)
+			assert.True(t, found)
+			assert.Equal(t, q.ProcessID, pid)
+			q.Answer = "yes"
+			assert.NoError(t, questions.Get(t).Update(t.Context(), &q))
+			assert.NoError(t, rt.Schedule(t.Context(), q.ProcessID))
+			c.ProcessCompletionIs(t, pid, true)
+			assert.Equal[any](t, getVar(t, rt, pid, "answer"), q.Answer)
+			assert.Equal(t, len(participantEventsOf(t, c)), 1)
 		})
 	})
 
