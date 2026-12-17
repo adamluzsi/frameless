@@ -132,6 +132,7 @@ func sortEvents(events []Event) {
 // then registered participants can be used from within workflow definitions.
 type Participant struct {
 	ID   ParticipantID
+	Desc string
 	Func any // func(context.Context, ...) (..., error)
 }
 

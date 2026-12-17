@@ -266,6 +266,7 @@ value to `t.Run` for a named subtest. To fold one into a larger spec, use
 
 | Contract                                     | Subject                            |
 | -------------------------------------------- | ---------------------------------- |
+| `wfcontract.ParticipantRepository(subject, opts...)` | Participant lookup and, when supported, `Create` and `Save` with and without a description. |
 | `wfcontract.EventRepository(subject)`         | Your event store.                  |
 | `wfcontract.Queue(subject, opts...)`          | Your scheduler queue.              |
 | `wfcontract.NotificationBroadcast(subject, opts...)` | Your change-notification channel. |
