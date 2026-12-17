@@ -8,6 +8,8 @@ import (
 
 	"go.llib.dev/frameless/adapter/memory"
 	"go.llib.dev/frameless/pkg/workflow"
+	"go.llib.dev/frameless/pkg/workflow/wfcontract"
+	"go.llib.dev/frameless/port/crud"
 
 	"go.llib.dev/testcase"
 	"go.llib.dev/testcase/assert"
@@ -393,4 +395,48 @@ func withPath(ctx context.Context, path workflow.Path) context.Context {
 		}
 	}
 	return ctx
+}
+
+func TestParticipant(t *testing.T) {
+	var p workflow.Participant
+	var _ workflow.ParticipantID = p.ID
+	var _ string = p.Desc
+	var _ any = p.Func
+}
+
+func TestParticipantRepository(t *testing.T) {
+	newRepo := func() *memory.Repository[workflow.Participant, workflow.ParticipantID] {
+		repo := memory.NewRepository[workflow.Participant, workflow.ParticipantID](memory.NewMemory())
+		repo.ExpectID = true
+		return repo
+	}
+
+	t.Run("Creator and Saver", wfcontract.ParticipantRepository(newRepo()).Test)
+	t.Run("Creator only", func(t *testing.T) {
+		repo := newRepo()
+		wfcontract.ParticipantRepository(struct {
+			workflow.ParticipantRepository
+			crud.Creator[workflow.Participant]
+		}{repo, repo}).Test(t)
+	})
+	t.Run("Saver only", func(t *testing.T) {
+		repo := newRepo()
+		wfcontract.ParticipantRepository(struct {
+			workflow.ParticipantRepository
+			crud.Saver[workflow.Participant]
+		}{repo, repo}).Test(t)
+	})
+	t.Run("read only", func(t *testing.T) {
+		repo := newRepo()
+		p := workflow.Participant{
+			ID:   "notify",
+			Desc: "Notify the customer.",
+			Func: func(context.Context) error { return nil },
+		}
+		assert.NoError(t, repo.Create(t.Context(), &p))
+		subject := struct{ workflow.ParticipantRepository }{repo}
+		var cfg wfcontract.ParticipantRepositoryConfig
+		cfg.CRUD.ExampleEntity = func(testing.TB) workflow.Participant { return p }
+		wfcontract.ParticipantRepository(subject, cfg).Test(t)
+	})
 }

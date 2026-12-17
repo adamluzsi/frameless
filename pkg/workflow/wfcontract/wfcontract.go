@@ -34,6 +34,78 @@ import (
 	"go.llib.dev/testcase/random"
 )
 
+// ParticipantRepository checks lookup by ID and, when supported, creation and saving
+// of participants. Read-only repositories can supply an existing participant via
+// ParticipantRepositoryConfig.CRUD.ExampleEntity.
+func ParticipantRepository(subject workflow.ParticipantRepository, opts ...ParticipantRepositoryOption) contract.Contract {
+	s := testcase.NewSpec(nil)
+	c := option.ToConfig(opts)
+
+	testcase.RunSuite(s, crudcontract.ByIDFinder(subject, c.CRUD))
+	s.Test("FindByID reports an unknown participant as absent", func(t *testcase.T) {
+		_, found, err := subject.FindByID(c.CRUD.MakeContext(t), c.CRUD.MakeEntity(t).ID)
+		assert.NoError(t, err)
+		assert.False(t, found)
+	})
+
+	// Compare against the original, not the pointer the repository can modify.
+	checkDescription := func(t *testcase.T, write func(*workflow.Participant)) {
+		t.Helper()
+		for _, desc := range []string{"", "Send a receipt to the customer."} {
+			want := c.CRUD.MakeEntity(t)
+			want.Desc = desc
+			write(pointer.Of(want))
+			c.CRUD.Helper().HasEntity(t, subject, c.CRUD.MakeContext(t), &want)
+		}
+	}
+	if creator, ok := subject.(crud.Creator[workflow.Participant]); ok {
+		testcase.RunSuite(s, crudcontract.Creator(creator, c.CRUD))
+		s.Test("Create preserves the participant description", func(t *testcase.T) {
+			checkDescription(t, func(p *workflow.Participant) {
+				c.CRUD.Helper().Create(t, creator, c.CRUD.MakeContext(t), p)
+			})
+		})
+	}
+	if saver, ok := subject.(crud.Saver[workflow.Participant]); ok {
+		testcase.RunSuite(s, crudcontract.Saver(saver, c.CRUD))
+		s.Test("Save preserves the participant description", func(t *testcase.T) {
+			checkDescription(t, func(p *workflow.Participant) {
+				c.CRUD.Helper().Save(t, saver, c.CRUD.MakeContext(t), p)
+			})
+		})
+	}
+	return s.AsSuite("ParticipantRepository")
+}
+
+type ParticipantRepositoryOption option.Option[ParticipantRepositoryConfig]
+
+type ParticipantRepositoryConfig struct {
+	CRUD crudcontract.Config[workflow.Participant, workflow.ParticipantID]
+}
+
+func (c *ParticipantRepositoryConfig) Init() {
+	c.CRUD = crudcontract.Config[workflow.Participant, workflow.ParticipantID]{
+		MakeEntity: func(tb testing.TB) workflow.Participant {
+			r := tbRandom(tb)
+			return workflow.Participant{
+				ID:   workflow.ParticipantID(r.UUID()),
+				Desc: random.Pick(r, "", r.StringN(32)),
+				Func: func(context.Context) error { return nil },
+			}
+		},
+		ChangeEntity: func(_ testing.TB, p *workflow.Participant) {
+			p.Desc += " (updated)"
+		},
+	}
+	c.CRUD.Init()
+}
+
+var _ ParticipantRepositoryOption = ParticipantRepositoryConfig{}
+
+func (c ParticipantRepositoryConfig) Configure(t *ParticipantRepositoryConfig) {
+	c.CRUD.Configure(&t.CRUD)
+}
+
 func EventRepository(subject workflow.EventRepository) contract.Contract {
 	s := testcase.NewSpec(nil)
 	var c crudcontract.Config[workflow.Event, workflow.EventID]
